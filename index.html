@@ -506,13 +506,19 @@ const FS_COLLECTION = 'syndicate';
 // Drop-in replacement for the Claude-artifact window.storage API,
 // backed by Firestore instead. Every get/set/delete/list call
 // elsewhere in this file is unchanged.
+// SAFETY: if anything failed to load (bad signal, Firebase unreachable), the
+// app would otherwise show empty lists and the next save would overwrite the
+// real data in the cloud. So writes are refused until a full load succeeds.
+let loadOk = false;
+function notFoundError(){ const e = new Error('not found'); e.notFound = true; return e; }
 window.storage = {
   async get(key, shared){
     const snap = await db.collection(FS_COLLECTION).doc(key).get();
-    if(!snap.exists) throw new Error('not found');
+    if(!snap.exists) throw notFoundError();
     return { key, value: snap.data().value, shared: !!shared };
   },
   async set(key, value, shared){
+    if(!loadOk) throw new Error('blocked: data not loaded');
     await db.collection(FS_COLLECTION).doc(key).set({
       value,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -520,6 +526,7 @@ window.storage = {
     return { key, value, shared: !!shared };
   },
   async delete(key, shared){
+    if(!loadOk) throw new Error('blocked: data not loaded');
     await db.collection(FS_COLLECTION).doc(key).delete();
     return { key, deleted: true, shared: !!shared };
   },
@@ -569,56 +576,73 @@ function showToast(msg){
 
 // ---------- Storage ----------
 async function loadAll(){
+  // Each value: use the saved one; if it genuinely doesn't exist yet, use the default;
+  // if it couldn't be read (connection problem), note the failure so saving stays paused.
+  let failed = 0;
+  const read = async (key, onValue, onMissing) => {
+    try{ const r = await window.storage.get(key, true); onValue(r ? r.value : null); }
+    catch(e){ if(e && e.notFound){ onMissing(); } else { failed++; onMissing(); } }
+  };
+  const parse = (v, d) => { try{ return v ? JSON.parse(v) : d; }catch(e){ failed++; return d; } };
+  let needStartingPot = false, needBuyIn = false;
+  await read('syn:members', v=>{ members = parse(v, []); }, ()=>{ members = []; });
+  await read('syn:payments', v=>{ payments = parse(v, []); }, ()=>{ payments = []; });
+  await read('syn:bets', v=>{ bets = parse(v, []); }, ()=>{ bets = []; });
+  await read('syn:sources', v=>{ sources = parse(v, ['PayPal','Monzo','Cash']); }, ()=>{ sources = ['PayPal','Monzo','Cash']; });
+  await read('syn:potBalances', v=>{ potBalances = parse(v, {}); }, ()=>{ potBalances = {}; });
+  await read('syn:startingPot', v=>{ startingPot = parseFloat(v) || 0; }, ()=>{ startingPot = 50; needStartingPot = true; });
+  await read('syn:buyInAmount', v=>{ buyInAmount = parseFloat(v) || 0; }, ()=>{ buyInAmount = 50; needBuyIn = true; });
+  await read('syn:pin', v=>{ pin = v || null; }, ()=>{ pin = null; });
+  await read('syn:lotto', v=>{ lottoEntries = parse(v, []); }, ()=>{ lottoEntries = []; });
+  await read('syn:lottoDefaultPayer', v=>{ lottoDefaultPayer = v || null; }, ()=>{ lottoDefaultPayer = null; });
+  await read('syn:lottoFirstDate', v=>{ lottoFirstDate = v || null; }, ()=>{ lottoFirstDate = null; });
+  await read('syn:lottoPotFundingDate', v=>{ lottoPotFundingDate = v || null; }, ()=>{ lottoPotFundingDate = null; });
+  loadOk = failed === 0;
+  renderSafetyBanner();
+  if(!loadOk) return false;
+  // Only write defaults for settings that have truly never been saved.
+  if(needStartingPot) await saveStartingPot();
+  if(needBuyIn) await saveBuyInAmount();
+  return true;
+}
+
+// Banner shown while saving is paused after a failed load.
+function renderSafetyBanner(){
+  let b = document.getElementById('safetyBanner');
+  if(loadOk){ if(b) b.remove(); return; }
+  if(!b){
+    b = document.createElement('div');
+    b.id = 'safetyBanner';
+    b.setAttribute('role','alert');
+    b.style.cssText = 'position:sticky;top:0;z-index:50;background:var(--red);color:#fff;padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top,0px));display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;line-height:1.35';
+    b.innerHTML = '<span style="flex:1 1 220px">Could not load the latest data, so saving is paused to protect it. What you see may be incomplete. Check your signal and retry.</span><button type="button" id="safetyRetry" style="font:inherit;font-weight:600;background:#fff;color:var(--red);border:0;border-radius:8px;padding:8px 14px;cursor:pointer">Retry</button>';
+    document.body.insertBefore(b, document.body.firstChild);
+    b.querySelector('#safetyRetry').addEventListener('click', async (ev)=>{
+      ev.target.disabled = true; ev.target.textContent = 'Loading…';
+      await init();
+      const btn = document.getElementById('safetyRetry');
+      if(btn){ btn.disabled = false; btn.textContent = 'Retry'; }
+      if(loadOk) showToast('Back online. Everything loaded.');
+    });
+  }
+}
+
+// Once a day, after a full successful load, keep a dated copy of the whole
+// ledger in the cloud (kept ~60 days) so it can be recovered if ever needed.
+async function dailyBackup(){
   try{
-    const m = await window.storage.get('syn:members', true);
-    members = m ? JSON.parse(m.value) : [];
-  }catch(e){ members = []; }
-  try{
-    const p = await window.storage.get('syn:payments', true);
-    payments = p ? JSON.parse(p.value) : [];
-  }catch(e){ payments = []; }
-  try{
-    const b = await window.storage.get('syn:bets', true);
-    bets = b ? JSON.parse(b.value) : [];
-  }catch(e){ bets = []; }
-  try{
-    const s = await window.storage.get('syn:sources', true);
-    sources = s ? JSON.parse(s.value) : ['PayPal','Monzo','Cash'];
-  }catch(e){ sources = ['PayPal','Monzo','Cash']; }
-  try{
-    const pb = await window.storage.get('syn:potBalances', true);
-    potBalances = pb ? JSON.parse(pb.value) : {};
-  }catch(e){ potBalances = {}; }
-  try{
-    const sp = await window.storage.get('syn:startingPot', true);
-    if(sp){ startingPot = parseFloat(sp.value) || 0; }
-    else { startingPot = 50; await saveStartingPot(); }
-  }catch(e){ startingPot = 50; await saveStartingPot(); }
-  try{
-    const ba = await window.storage.get('syn:buyInAmount', true);
-    if(ba){ buyInAmount = parseFloat(ba.value) || 0; }
-    else { buyInAmount = 50; await saveBuyInAmount(); }
-  }catch(e){ buyInAmount = 50; await saveBuyInAmount(); }
-  try{
-    const pn = await window.storage.get('syn:pin', true);
-    pin = pn ? pn.value : null;
-  }catch(e){ pin = null; }
-  try{
-    const lo = await window.storage.get('syn:lotto', true);
-    lottoEntries = lo ? JSON.parse(lo.value) : [];
-  }catch(e){ lottoEntries = []; }
-  try{
-    const ldp = await window.storage.get('syn:lottoDefaultPayer', true);
-    lottoDefaultPayer = ldp ? ldp.value : null;
-  }catch(e){ lottoDefaultPayer = null; }
-  try{
-    const lfd = await window.storage.get('syn:lottoFirstDate', true);
-    lottoFirstDate = lfd ? lfd.value : null;
-  }catch(e){ lottoFirstDate = null; }
-  try{
-    const lpd = await window.storage.get('syn:lottoPotFundingDate', true);
-    lottoPotFundingDate = lpd ? lpd.value : null;
-  }catch(e){ lottoPotFundingDate = null; }
+    if(!loadOk || (!members.length && !payments.length && !bets.length && !lottoEntries.length)) return;
+    const today = todayISO();
+    const ref = db.collection(FS_COLLECTION).doc('backup:' + today);
+    if((await ref.get()).exists) return;
+    await ref.set({
+      takenAt: firebase.firestore.FieldValue.serverTimestamp(),
+      members, payments, bets, sources, potBalances, startingPot, buyInAmount,
+      lottoEntries, lottoDefaultPayer, lottoFirstDate, lottoPotFundingDate
+    });
+    const old = new Date(); old.setDate(old.getDate() - 60);
+    db.collection(FS_COLLECTION).doc('backup:' + old.toISOString().slice(0,10)).delete().catch(()=>{});
+  }catch(e){ /* best effort, never blocks the app */ }
 }
 async function saveMembers(){
   try{ await window.storage.set('syn:members', JSON.stringify(members), true); }
@@ -2008,8 +2032,8 @@ document.getElementById('clearAllConfirmBtn').addEventListener('click', async ()
 
 // ---------- Init ----------
 async function init(){
-  await loadAll();
-  await autoGenerateLottoEntries();
+  const ok = await loadAll();
+  if(ok){ await autoGenerateLottoEntries(); dailyBackup(); }
   renderLockBar();
   renderOverview();
   renderMembers();
