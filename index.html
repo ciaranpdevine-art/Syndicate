@@ -449,6 +449,13 @@
         <button class="link-btn light" id="saveLottoPotDate">Save</button>
       </div>
     </div>
+    <div class="inline-setting-row" style="margin-top:14px;padding-top:14px;">
+      <span class="inline-setting-label">Members' Lotto Total (£)</span>
+      <div class="inline-setting-controls">
+        <input type="number" id="lottoMemberTotalInput" min="0" step="0.01" autocomplete="off">
+        <button class="link-btn light" id="saveLottoMemberTotal">Save</button>
+      </div>
+    </div>
   </section>
 
 </main>
@@ -558,6 +565,7 @@ let lottoEntries = [];
 let lottoDefaultPayer = null;
 let lottoFirstDate = null;
 let lottoPotFundingDate = null;
+let lottoMemberTotal = 180;
 let startingPot = 50;
 let buyInAmount = 50;
 let carryFormOpen = false;
@@ -599,6 +607,7 @@ async function loadAll(){
   await read('syn:lotto', v=>{ lottoEntries = parse(v, []); }, ()=>{ lottoEntries = []; });
   await read('syn:lottoDefaultPayer', v=>{ lottoDefaultPayer = v || null; }, ()=>{ lottoDefaultPayer = null; });
   await read('syn:lottoFirstDate', v=>{ lottoFirstDate = v || null; }, ()=>{ lottoFirstDate = null; });
+  await read('syn:lottoMemberTotal', v=>{ const n=parseFloat(v); lottoMemberTotal = isNaN(n) ? 180 : n; }, ()=>{ lottoMemberTotal = 180; });
   await read('syn:lottoPotFundingDate', v=>{ lottoPotFundingDate = v || null; }, ()=>{ lottoPotFundingDate = null; });
   loadOk = failed === 0;
   renderSafetyBanner();
@@ -685,6 +694,10 @@ async function saveLottoDefaultPayer(){
 }
 async function saveLottoFirstDate(){
   try{ await window.storage.set('syn:lottoFirstDate', lottoFirstDate || '', true); }
+  catch(e){ showToast('Could not save — try again'); }
+}
+async function saveLottoMemberTotal(){
+  try{ await window.storage.set('syn:lottoMemberTotal', String(lottoMemberTotal), true); }
   catch(e){ showToast('Could not save — try again'); }
 }
 async function saveLottoPotFundingDate(){
@@ -1445,6 +1458,8 @@ function renderLotto(){
   if(document.activeElement !== firstDateInput){
     firstDateInput.value = lottoFirstDate || '';
   }
+  const mtInput = document.getElementById('lottoMemberTotalInput');
+  if(document.activeElement !== mtInput) mtInput.value = lottoMemberTotal;
   const potDateInput = document.getElementById('lottoPotDateInput');
   if(document.activeElement !== potDateInput){
     potDateInput.value = lottoPotFundingDate || '';
@@ -1463,7 +1478,7 @@ function renderLotto(){
       return `<div class="tote-card"><div class="tote-label">Paid by ${m?escapeHtml(m.name):'Unknown'}</div><div class="tote-value">${fmt(byPayer[id])}</div></div>`;
     }).join('');
     const owedPayer = members.find(m=>m.id===lottoDefaultPayer);
-    const owed = Math.max(0, totalCost - totalWon - totals().totalBuyIn);
+    const owed = Math.max(0, totalCost - totalWon - lottoMemberTotal);
     const owedTile = owedPayer ? `<div class="tote-card"><div class="tote-label">Owed to ${escapeHtml(owedPayer.name)}</div><div class="tote-value ${owed>0?'red':''}">${fmt(owed)}</div></div>` : '';
     trackerHost.innerHTML = `
       <div class="tote-card"><div class="tote-label">Lottos Completed</div><div class="tote-value">${lottoEntries.length}</div></div>
@@ -1866,6 +1881,15 @@ document.getElementById('saveLottoPotDate').addEventListener('click', async ()=>
   showToast(lottoPotFundingDate
     ? (changed>0 ? `${changed} entr${changed===1?'y':'ies'} switched to pot funding` : 'Already up to date')
     : 'Pot funding switch cleared — entries default to personal pay');
+});
+document.getElementById('saveLottoMemberTotal').addEventListener('click', async ()=>{
+  if(!requireUnlock()) return;
+  const v = parseFloat(document.getElementById('lottoMemberTotalInput').value);
+  if(isNaN(v) || v<0){ showToast('Enter a valid amount'); return; }
+  lottoMemberTotal = v;
+  await saveLottoMemberTotal();
+  renderLotto();
+  showToast('Saved');
 });
 document.getElementById('showAddLotto').addEventListener('click', ()=>{
   if(!requireUnlock()) return;
