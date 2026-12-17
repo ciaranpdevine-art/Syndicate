@@ -82,6 +82,8 @@
   .tote-label{font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:var(--gold-dim);margin-bottom:6px;}
   .tote-value{font-family:'IBM Plex Mono',monospace;font-weight:700;font-size:26px;color:var(--paper);letter-spacing:0.01em;}
   .tote-card.pot .tote-value{font-size:34px;color:var(--gold);text-shadow:0 0 14px rgba(212,169,74,0.35);}
+  #lottoTracker .tote-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:0.1em;}
+  #lottoTracker .tote-card:last-child:nth-child(odd){grid-column:1/-1;}
   .tote-value.red{color:var(--red);}
   .tote-value.win{color:var(--green-win);}
   .tote-carry{display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:11px;color:var(--gold-dim);}
@@ -1464,7 +1466,7 @@ function renderLotto(){
       <div class="tote-card"><div class="tote-label">Lottos Completed</div><div class="tote-value">${lottoEntries.length}</div></div>
       <div class="tote-card"><div class="tote-label">Total Cost</div><div class="tote-value">${fmt(totalCost)}</div></div>
       <div class="tote-card"><div class="tote-label">Winnings</div><div class="tote-value win">${fmt(totalWon)}</div></div>
-      <div class="tote-card"><div class="tote-label">Paid from Winnings</div><div class="tote-value">${fmt(fromWinnings)}</div></div>
+      <div class="tote-card"><div class="tote-label">From Winnings</div><div class="tote-value">${fmt(fromWinnings)}</div></div>
       ${payerTiles}`;
   }
 
